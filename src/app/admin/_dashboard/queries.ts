@@ -326,10 +326,14 @@ export type RoutineSummary = {
   bloqueadosPorInadimplencia?: number;
   omsSemTecnico?: number;
   solicitacoesCompra?: number;
+  /** Contas que venceram sem pagamento desde o último aviso */
+  contasVencidas?: number;
+  /** Mês (AAAA-MM) fechado no resumo mensal desta execução */
+  resumoMensal?: string | null;
   erros?: { contractEquipmentId: string; message: string }[];
 };
 
-/** Última execução da rotina diária (mensalidades, OMs preventivas, reposição). */
+/** Última execução da rotina diária (mensalidades, OMs preventivas, reposição, cobrança e resumo mensal). */
 export async function getRoutineStatus() {
   const [settings, [run]] = await Promise.all([
     getSettings(),

@@ -6,15 +6,18 @@ import { PageHeader } from "@/components/system/page-header";
 import { Panel } from "@/components/system/panel";
 import { ToneBadge } from "@/components/system/tone-badge";
 import { requireStaff } from "@/lib/auth/session";
-import { formatDateTime, formatRelative } from "@/lib/format";
+import { appUrl } from "@/lib/app-url";
+import { formatCompetence, formatDateTime, formatRelative } from "@/lib/format";
 import { getSettings } from "@/server/settings";
 import { RunNowButton } from "./_components/run-now-button";
 import { SectionNav } from "./_components/section-nav";
 import {
   AutomationForm,
   BillingForm,
+  CollectionMessagesForm,
   CommissionForm,
   CompanyForm,
+  MonthlyReportForm,
   PixForm,
   PmocResponsibleForm,
   QuoteSettingsForm,
@@ -26,6 +29,8 @@ const SECTIONS = [
   { id: "empresa", label: "Empresa" },
   { id: "pix", label: "Recebimento por Pix" },
   { id: "cobranca", label: "Cobrança" },
+  { id: "mensagens", label: "Mensagens de cobrança" },
+  { id: "resumo", label: "Resumo mensal" },
   { id: "automacao", label: "Geração automática de OMs" },
   { id: "comissoes", label: "Comissões" },
   { id: "pmoc", label: "Responsável técnico do PMOC" },
@@ -40,6 +45,8 @@ type RunSummary = {
   bloqueadosPorInadimplencia?: number;
   omsSemTecnico?: number;
   solicitacoesCompra?: number;
+  contasVencidas?: number;
+  resumoMensal?: string | null;
   erros?: { contractEquipmentId?: string; message?: string }[];
 };
 
@@ -133,6 +140,35 @@ export default async function SettingsPage() {
             </Panel>
           </section>
 
+          <section id="mensagens" className="scroll-mt-24">
+            <Panel
+              title="Mensagens de cobrança"
+              description="Os textos que o sistema prepara para enviar pelo WhatsApp a quem está com conta vencida. O tom muda com o tempo de atraso."
+              flush
+            >
+              <CollectionMessagesForm
+                initial={{
+                  templates: {
+                    lembrete: s.collectionTemplateReminder,
+                    cobranca: s.collectionTemplateNotice,
+                    aviso_final: s.collectionTemplateFinal,
+                  },
+                  cooldownDays: s.collectionCooldownDays,
+                }}
+                companyName={s.companyName}
+                rules={{ finePercent: s.lateFinePercent, interestMonthlyPercent: s.lateInterestMonthlyPercent }}
+                hasPix={Boolean(s.pixKey && s.pixMerchantName && s.pixMerchantCity)}
+                portalUrl={appUrl("/portal") || null}
+              />
+            </Panel>
+          </section>
+
+          <section id="resumo" className="scroll-mt-24">
+            <Panel title="Resumo mensal" description="O fechamento financeiro do mês anterior, salvo para consulta e comparação." flush>
+              <MonthlyReportForm initial={{ monthlyReportDay: s.monthlyReportDay }} />
+            </Panel>
+          </section>
+
           <section id="automacao" className="scroll-mt-24">
             <Panel title="Geração automática de OMs" description="Como a rotina diária transforma os planos de manutenção em OMs na agenda." flush>
               <AutomationForm
@@ -177,9 +213,8 @@ export default async function SettingsPage() {
             <Panel
               title="Rotina automática"
               description={
-                s.lastDailyRunAt
-                  ? `Roda todos os dias às 6h: gera mensalidades, OMs preventivas e pedidos de reposição. Última execução ${formatRelative(s.lastDailyRunAt)}.`
-                  : "Roda todos os dias às 6h: gera mensalidades, OMs preventivas e pedidos de reposição."
+                `Roda todos os dias às 6h: gera mensalidades, OMs preventivas e pedidos de reposição, avisa as contas que venceram sem pagamento e, no dia ${s.monthlyReportDay}, fecha o resumo do mês anterior.` +
+                (s.lastDailyRunAt ? ` Última execução ${formatRelative(s.lastDailyRunAt)}.` : "")
               }
               actions={<RunNowButton />}
               flush
@@ -204,7 +239,7 @@ export default async function SettingsPage() {
                           )}
                         </div>
                         <div className="min-w-0 text-sm text-steel">
-                          {data && !data.mensalidades && !data.oms && !data.solicitacoesCompra && !(data.erros ?? []).length ? (
+                          {data && !data.mensalidades && !data.oms && !data.solicitacoesCompra && !data.contasVencidas && !data.resumoMensal && !(data.erros ?? []).length ? (
                             <p>
                               Nada novo para gerar. {plural(data.equipamentosVerificados ?? 0, "equipamento verificado", "equipamentos verificados")}, tudo
                               em dia.
@@ -218,6 +253,21 @@ export default async function SettingsPage() {
                                   {plural(data.solicitacoesCompra ?? 0, "solicitação de compra", "solicitações de compra")}
                                 </span>
                               </p>
+                              {((data.contasVencidas ?? 0) > 0 || data.resumoMensal) && (
+                                <p className="mt-0.5 text-xs">
+                                  {(data.contasVencidas ?? 0) > 0 && (
+                                    <>
+                                      {plural(
+                                        data.contasVencidas ?? 0,
+                                        "conta venceu sem pagamento e entrou",
+                                        "contas venceram sem pagamento e entraram",
+                                      )}{" "}
+                                      na cobrança.{" "}
+                                    </>
+                                  )}
+                                  {data.resumoMensal && <>Resumo de {formatCompetence(data.resumoMensal)} fechado.</>}
+                                </p>
+                              )}
                               {((data.bloqueadosPorInadimplencia ?? 0) > 0 || (data.omsSemTecnico ?? 0) > 0) && (
                                 <p className="mt-0.5 text-xs">
                                   {(data.omsSemTecnico ?? 0) > 0 && <>{plural(data.omsSemTecnico ?? 0, "OM ficou", "OMs ficaram")} sem técnico. </>}

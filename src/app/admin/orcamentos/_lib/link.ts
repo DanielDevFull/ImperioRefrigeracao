@@ -1,12 +1,5 @@
+import { appBase } from "@/lib/app-url";
 import { formatBRL, formatDate, formatQuote, whatsappLink } from "@/lib/format";
-
-/** Endereço do sistema: o configurado ou, na falta dele, o domínio de produção do Vercel. */
-function appBase() {
-  const configured = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "");
-  if (configured) return configured;
-  const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL;
-  return vercel ? `https://${vercel}` : "";
-}
 
 /** Endereço público do orçamento (o cliente vê, aprova ou recusa sem login). */
 export function quotePublicUrl(token: string) {

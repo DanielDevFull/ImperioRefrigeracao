@@ -4,12 +4,15 @@ import { db } from "@/db";
 import { jobRuns, settings } from "@/db/schema";
 import { todayISO } from "@/lib/dates";
 import { generateInvoices } from "./billing";
+import { alertNewlyOverdue } from "./collections";
+import { ensureMonthlyReport } from "./finance-report";
 import { generateWorkOrders } from "./scheduler";
 import { getSettings } from "./settings";
 import { ensureForecastRequests, ensureReorderRequests } from "./stock";
 
 /**
- * Rotina diária: mensalidades → OMs preventivas → reposição de estoque.
+ * Rotina diária: mensalidades → OMs preventivas → reposição de estoque → aviso das contas que
+ * venceram → resumo financeiro do mês anterior (a partir do dia configurado, padrão 5).
  * Executada pelo Vercel Cron e pelo botão "Rodar rotina agora".
  */
 export async function runDaily(triggeredBy: string) {
@@ -21,6 +24,8 @@ export async function runDaily(triggeredBy: string) {
     const s = await getSettings();
     const reorder = await ensureReorderRequests(db);
     const forecast = await ensureForecastRequests(db, s.workOrderHorizonDays, today);
+    const overdue = await alertNewlyOverdue(today);
+    const report = await ensureMonthlyReport(today, triggeredBy);
     const summary = {
       mensalidades: invoices.created,
       oms: workOrders.created,
@@ -28,6 +33,8 @@ export async function runDaily(triggeredBy: string) {
       bloqueadosPorInadimplencia: workOrders.blockedByOverdue,
       omsSemTecnico: workOrders.withoutTechnician,
       solicitacoesCompra: reorder + forecast,
+      contasVencidas: overdue.count,
+      resumoMensal: report,
       erros: workOrders.errors,
     };
     await db

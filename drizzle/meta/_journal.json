@@ -36,6 +36,13 @@
       "when": 1794279252798,
       "tag": "0004_orcamentos",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796564675575,
+      "tag": "0005_cobranca_e_resumos",
+      "breakpoints": true
     }
   ]
 }

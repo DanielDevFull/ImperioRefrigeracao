@@ -22,6 +22,7 @@ async function main() {
     await tx.unsafe(`
       TRUNCATE TABLE
         notifications, job_runs, pmoc_documents,
+        collection_contacts, finance_reports,
         commission_entries, commission_payouts,
         work_order_events, work_order_materials, work_order_photos, work_order_tasks, work_orders,
         receivables, payables,

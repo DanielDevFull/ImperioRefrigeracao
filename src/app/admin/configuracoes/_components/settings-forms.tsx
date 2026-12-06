@@ -1,22 +1,34 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, RotateCcw } from "lucide-react";
 import { Field, useActionToast } from "@/components/system/form";
 import { MaskedInput } from "@/components/system/masked-input";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import type { ActionState } from "@/lib/action";
-import { addDays, todayISO, toWorkingDay, weekday } from "@/lib/dates";
-import { formatDate, formatLongDate } from "@/lib/format";
+import { addCompetence, addDays, todayISO, toWorkingDay, weekday } from "@/lib/dates";
+import { formatCompetence, formatDate, formatLongDate } from "@/lib/format";
 import { buildPixPayload, sanitizePixText } from "@/lib/pix";
 import { cn } from "@/lib/utils";
+import { toneBg } from "@/components/system/tone-badge";
+import {
+  COLLECTION_STAGES,
+  DEFAULT_TEMPLATES,
+  STAGE_INFO,
+  TEMPLATE_PLACEHOLDERS,
+  buildCollectionMessage,
+  summarizeDebt,
+  type CollectionStage,
+} from "@/server/core/collections";
 import {
   saveAutomation,
   saveBilling,
+  saveCollectionMessages,
   saveCommission,
   saveCompany,
+  saveMonthlyReport,
   savePix,
   savePmocResponsible,
   saveQuoteSettings,
@@ -282,6 +294,280 @@ export function BillingForm({
             </Field>
           </div>
         </>
+      )}
+    </SectionForm>
+  );
+}
+
+/* ---------------------------------------------------- Mensagens de cobrança */
+
+const TEMPLATE_FIELD: Record<CollectionStage, "collectionTemplateReminder" | "collectionTemplateNotice" | "collectionTemplateFinal"> = {
+  lembrete: "collectionTemplateReminder",
+  cobranca: "collectionTemplateNotice",
+  aviso_final: "collectionTemplateFinal",
+};
+
+/** Contas de exemplo para a prévia, com o atraso típico de cada estágio. */
+const SAMPLE_DUE: Record<CollectionStage, { days: number; description: string; amount: number }[]> = {
+  lembrete: [{ days: 4, description: "Mensalidade Plano Preventivo — 2 aparelhos", amount: 320 }],
+  cobranca: [{ days: 15, description: "Mensalidade Plano Preventivo — 2 aparelhos", amount: 320 }],
+  aviso_final: [
+    { days: 45, description: "Mensalidade Plano Preventivo — 2 aparelhos", amount: 320 },
+    { days: 15, description: "Mensalidade Plano Preventivo — 2 aparelhos", amount: 320 },
+  ],
+};
+
+/** Negrito do WhatsApp (*texto*) na prévia. */
+function WhatsappText({ text }: { text: string }) {
+  const parts = text.split(/(\*[^*\n]+\*)/g);
+  return (
+    <>
+      {parts.map((p, i) =>
+        /^\*[^*\n]+\*$/.test(p) ? (
+          <strong key={i} className="font-semibold text-silver">
+            {p.slice(1, -1)}
+          </strong>
+        ) : (
+          <span key={i}>{p}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+export function CollectionMessagesForm({
+  initial,
+  companyName,
+  rules,
+  hasPix,
+  portalUrl,
+}: {
+  initial: { templates: Record<CollectionStage, string | null>; cooldownDays: number };
+  companyName: string;
+  rules: { finePercent: number; interestMonthlyPercent: number };
+  hasPix: boolean;
+  portalUrl: string | null;
+}) {
+  const [active, setActive] = useState<CollectionStage>("lembrete");
+  const [texts, setTexts] = useState<Record<CollectionStage, string>>(() => ({
+    lembrete: initial.templates.lembrete ?? DEFAULT_TEMPLATES.lembrete,
+    cobranca: initial.templates.cobranca ?? DEFAULT_TEMPLATES.cobranca,
+    aviso_final: initial.templates.aviso_final ?? DEFAULT_TEMPLATES.aviso_final,
+  }));
+  const [cooldown, setCooldown] = useState(String(initial.cooldownDays));
+  const refs = useRef<Partial<Record<CollectionStage, HTMLTextAreaElement | null>>>({});
+  const today = todayISO();
+
+  const preview = useMemo(() => {
+    const invoices = SAMPLE_DUE[active].map((inv, i) => ({ id: String(i), description: inv.description, amount: inv.amount, dueDate: addDays(today, -inv.days) }));
+    const named = invoices.map((inv) => ({
+      ...inv,
+      description: `${inv.description} — ${formatCompetence(inv.dueDate.slice(0, 7))}`,
+    }));
+    return buildCollectionMessage({
+      template: texts[active],
+      customer: { name: "Marina Duarte", personType: "pf" },
+      companyName,
+      debt: summarizeDebt(named, today, rules),
+      pixPayload: hasPix ? "00020126580014br.gov.bcb.pix…6304A1B2" : null,
+      portalUrl,
+    });
+  }, [active, texts, today, companyName, rules, hasPix, portalUrl]);
+
+  const insert = (key: string) => {
+    const el = refs.current[active];
+    const token = `{${key}}`;
+    const cur = texts[active];
+    const start = el?.selectionStart ?? cur.length;
+    const end = el?.selectionEnd ?? cur.length;
+    const next = cur.slice(0, start) + token + cur.slice(end);
+    setTexts((t) => ({ ...t, [active]: next }));
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(start + token.length, start + token.length);
+    });
+  };
+
+  const c = Math.max(1, Math.min(30, Number(cooldown) || 0));
+
+  return (
+    <SectionForm
+      action={saveCollectionMessages}
+      submitLabel="Salvar mensagens de cobrança"
+      note="Na hora de enviar, a mensagem ainda pode ser ajustada para cada cliente."
+    >
+      {(fe) => (
+        <div className="grid gap-6">
+          <div className="grid gap-2 sm:grid-cols-3" role="tablist" aria-label="Modelo por estágio do atraso">
+            {COLLECTION_STAGES.map((st) => {
+              const info = STAGE_INFO[st];
+              const custom = texts[st].trim() !== DEFAULT_TEMPLATES[st].trim();
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  role="tab"
+                  aria-selected={active === st}
+                  aria-controls={`tpl-${st}`}
+                  onClick={() => setActive(st)}
+                  className={cn(
+                    "rounded-xl border px-3.5 py-2.5 text-left transition-colors",
+                    active === st ? "border-ice/50 bg-ice/10" : "border-rime hover:border-ice/30 hover:bg-ice/5",
+                    fe[TEMPLATE_FIELD[st]] && "border-gauge-red/60",
+                  )}
+                >
+                  <span className="flex items-center gap-2 text-sm font-medium text-silver">
+                    <span className={cn("size-2 rounded-full", toneBg[info.tone])} aria-hidden />
+                    {info.label}
+                    {custom && <span className="ml-auto text-xs font-normal text-steel">Personalizado</span>}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-steel">{info.range}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_19rem]">
+            <div className="min-w-0">
+              {COLLECTION_STAGES.map((st) => (
+                <div key={st} id={`tpl-${st}`} role="tabpanel" hidden={active !== st}>
+                  <Field
+                    label={`Mensagem de ${STAGE_INFO[st].label.toLowerCase()}`}
+                    htmlFor={TEMPLATE_FIELD[st]}
+                    error={fe[TEMPLATE_FIELD[st]]}
+                    hint={STAGE_INFO[st].description}
+                  >
+                    <Textarea
+                      ref={(el) => {
+                        refs.current[st] = el;
+                      }}
+                      id={TEMPLATE_FIELD[st]}
+                      name={TEMPLATE_FIELD[st]}
+                      rows={13}
+                      value={texts[st]}
+                      onChange={(e) => setTexts((t) => ({ ...t, [st]: e.target.value }))}
+                      className="font-mono text-[13px] leading-relaxed"
+                      aria-invalid={inv(fe[TEMPLATE_FIELD[st]])}
+                    />
+                  </Field>
+                </div>
+              ))}
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-xs text-steel">Inserir:</span>
+                {TEMPLATE_PLACEHOLDERS.map((p) => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => insert(p.key)}
+                    title={p.description}
+                    aria-label={`Inserir {${p.key}}: ${p.description}`}
+                    className="rounded-md border border-rime px-1.5 py-0.5 font-mono text-xs text-frost transition-colors hover:border-ice/40 hover:bg-ice/10"
+                  >
+                    {`{${p.key}}`}
+                  </button>
+                ))}
+                {texts[active].trim() !== DEFAULT_TEMPLATES[active].trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setTexts((t) => ({ ...t, [active]: DEFAULT_TEMPLATES[active] }))}
+                    className="ml-auto inline-flex items-center gap-1 text-xs text-steel hover:text-frost"
+                  >
+                    <RotateCcw className="size-3.5" />
+                    Voltar ao padrão
+                  </button>
+                )}
+              </div>
+              <details className="mt-3 text-xs text-steel">
+                <summary className="cursor-pointer hover:text-frost">O que cada marcador mostra</summary>
+                <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-[8rem_1fr]">
+                  {TEMPLATE_PLACEHOLDERS.map((p) => (
+                    <div key={p.key} className="contents">
+                      <dt className="font-mono text-frost">{`{${p.key}}`}</dt>
+                      <dd>{p.description}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="mt-2">Uma linha que só tem um marcador vazio some da mensagem, como o Pix quando não há chave cadastrada.</p>
+              </details>
+            </div>
+
+            <div className="min-w-0">
+              <p className="mb-1.5 text-sm font-medium text-silver">Prévia</p>
+              <div className="rounded-xl border border-rime bg-night/40 p-3">
+                <div className="max-h-[26rem] overflow-y-auto rounded-2xl rounded-tl-sm bg-mint/10 px-3.5 py-3 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-silver/90 ring-1 ring-mint/20">
+                  <WhatsappText text={preview} />
+                </div>
+                <p className="mt-2 text-xs text-steel">Exemplo com uma cliente fictícia e as regras de multa e juros atuais.</p>
+              </div>
+            </div>
+          </div>
+
+          <Rule
+            title="Esperar antes de cobrar de novo"
+            explanation={
+              <>
+                Depois de uma mensagem, o cliente fica em Aguardando retorno por {c === 1 ? "1 dia" : `${c} dias`}. Se não pagar nem prometer uma data,
+                volta para a fila de cobrança.
+              </>
+            }
+          >
+            <Field label="Dias" htmlFor="collectionCooldownDays" error={fe.collectionCooldownDays} className="w-28">
+              <Input
+                id="collectionCooldownDays"
+                name="collectionCooldownDays"
+                type="number"
+                min={1}
+                max={30}
+                value={cooldown}
+                onChange={(e) => setCooldown(e.target.value)}
+                className="tabular-nums"
+                aria-invalid={inv(fe.collectionCooldownDays)}
+              />
+            </Field>
+          </Rule>
+        </div>
+      )}
+    </SectionForm>
+  );
+}
+
+/* ------------------------------------------------------------ Resumo mensal */
+
+export function MonthlyReportForm({ initial }: { initial: { monthlyReportDay: number } }) {
+  const [day, setDay] = useState(String(initial.monthlyReportDay));
+  const today = todayISO();
+  const d = Math.max(1, Math.min(28, Math.trunc(Number(day)) || 1));
+  const thisMonth = today.slice(0, 7);
+  const sameMonth = Number(today.slice(8, 10)) < d;
+  const nextDate = `${sameMonth ? thisMonth : addCompetence(thisMonth, 1)}-${String(d).padStart(2, "0")}`;
+  const closes = sameMonth ? addCompetence(thisMonth, -1) : thisMonth;
+
+  return (
+    <SectionForm action={saveMonthlyReport} submitLabel="Salvar resumo mensal" note="Também dá para gerar o resumo de um mês fechado a qualquer hora, em Resumos mensais.">
+      {(fe) => (
+        <Rule
+          title="Dia do fechamento"
+          explanation={
+            <>
+              Nesse dia, a rotina das 6h fecha o mês anterior (caixa, resultado, inadimplência e receita recorrente) e avisa a equipe. O próximo sai em{" "}
+              <span className="text-silver">{formatDate(nextDate)}</span>, com {formatCompetence(closes)}.
+            </>
+          }
+        >
+          <Field label="Dia do mês" htmlFor="monthlyReportDay" error={fe.monthlyReportDay} className="w-28">
+            <Input
+              id="monthlyReportDay"
+              name="monthlyReportDay"
+              type="number"
+              min={1}
+              max={28}
+              value={day}
+              onChange={(e) => setDay(e.target.value)}
+              className="tabular-nums"
+              aria-invalid={inv(fe.monthlyReportDay)}
+            />
+          </Field>
+        </Rule>
       )}
     </SectionForm>
   );

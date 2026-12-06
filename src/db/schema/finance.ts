@@ -1,9 +1,11 @@
-import { boolean, date, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, date, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { createdAt, money, timestamps } from "./_helpers";
 import { user } from "./auth";
 import { customers } from "./customers";
+import type { MonthlyReportData } from "@/server/core/finance-report";
 import {
+  collectionContactKindEnum,
   financeCategoryTypeEnum,
   payableStatusEnum,
   paymentMethodEnum,
@@ -107,3 +109,48 @@ export const payables = pgTable(
   },
   (t) => [index("payables_due_idx").on(t.dueDate), index("payables_status_idx").on(t.status)],
 );
+
+/**
+ * Régua de cobrança: cada mensagem enviada pelo WhatsApp, promessa de pagamento ou anotação
+ * feita sobre um cliente com contas vencidas. Os registros feitos depois do vencimento mais antigo
+ * ainda em aberto formam a cobrança atual; quando o cliente quita tudo, a próxima começa do zero.
+ */
+export const collectionContacts = pgTable(
+  "collection_contacts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    kind: collectionContactKindEnum("kind").notNull(),
+    /** Estágio da régua usado na mensagem: lembrete | cobranca | aviso_final */
+    stage: text("stage"),
+    /** Contas incluídas na mensagem */
+    receivableIds: uuid("receivable_ids").array().default(sql`'{}'::uuid[]`).notNull(),
+    /** Total atualizado (com multa e juros) no dia do contato */
+    amount: money("amount"),
+    /** Data prometida pelo cliente para pagar */
+    promisedDate: date("promised_date"),
+    note: text("note"),
+    /** Texto enviado (para conferência no histórico) */
+    message: text("message"),
+    createdById: text("created_by_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt,
+  },
+  (t) => [index("collection_contacts_customer_idx").on(t.customerId, t.createdAt)],
+);
+
+/**
+ * Resumo financeiro de um mês fechado (gerado pela rotina no dia configurado, padrão dia 5,
+ * ou à mão). Fica salvo como foto do momento para comparar meses.
+ */
+export const financeReports = pgTable("finance_reports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** Mês do resumo, YYYY-MM */
+  period: text("period").notNull().unique(),
+  data: jsonb("data").$type<MonthlyReportData>().notNull(),
+  /** "cron" ou "manual:<e-mail>" */
+  triggeredBy: text("triggered_by"),
+  generatedAt: timestamp("generated_at", { withTimezone: true }).defaultNow().notNull(),
+  ...timestamps,
+});

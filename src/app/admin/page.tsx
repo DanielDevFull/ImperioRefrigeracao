@@ -62,7 +62,7 @@ function readouts(r: Readouts): Readout[] {
         r.overdueAmount > 0
           ? `${formatPercent(r.overdueRatio)} da receita do mês`
           : "Nenhum título vencido",
-      href: "/admin/financeiro/receber?status=vencido",
+      href: "/admin/financeiro/cobranca",
     },
     {
       label: "A receber em 30 dias",

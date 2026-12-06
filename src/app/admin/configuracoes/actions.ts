@@ -7,8 +7,9 @@ import { db } from "@/db";
 import { settings } from "@/db/schema";
 import { type ActionState, formValues, runAction, zodFieldErrors } from "@/lib/action";
 import { assertRole } from "@/lib/auth/session";
-import { normalizeDocument, normalizePhone, onlyDigits } from "@/lib/format";
+import { formatCompetence, normalizeDocument, normalizePhone, onlyDigits } from "@/lib/format";
 import { sanitizePixText } from "@/lib/pix";
+import { DEFAULT_TEMPLATES } from "@/server/core/collections";
 import { runDaily } from "@/server/daily";
 import { getSettings } from "@/server/settings";
 import { cpfOrCnpjError } from "../clientes/_lib/document";
@@ -200,6 +201,58 @@ export async function saveBilling(_prev: ActionState, fd: FormData): Promise<Act
   });
 }
 
+/* ---------------------------------------------------- Mensagens de cobrança */
+
+/** Texto igual ao padrão (ou vazio) vira null: assim, se o padrão melhorar, o cliente recebe a versão nova. */
+const template = (fallback: string) =>
+  z
+    .string()
+    .max(3000, "Mensagem longa demais (máximo de 3.000 caracteres).")
+    .nullable()
+    .transform((v) => {
+      const t = v?.replace(/\r\n/g, "\n").trim();
+      return !t || t === fallback.trim() ? null : t;
+    });
+
+const messagesSchema = z.object({
+  collectionTemplateReminder: template(DEFAULT_TEMPLATES.lembrete),
+  collectionTemplateNotice: template(DEFAULT_TEMPLATES.cobranca),
+  collectionTemplateFinal: template(DEFAULT_TEMPLATES.aviso_final),
+  collectionCooldownDays: int(1, 30, "o intervalo"),
+});
+
+export async function saveCollectionMessages(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    await assertRole([...EDITORS]);
+    const f = formValues(fd);
+    const parsed = messagesSchema.safeParse({
+      collectionTemplateReminder: f.str("collectionTemplateReminder"),
+      collectionTemplateNotice: f.str("collectionTemplateNotice"),
+      collectionTemplateFinal: f.str("collectionTemplateFinal"),
+      collectionCooldownDays: f.num("collectionCooldownDays") ?? undefined,
+    });
+    if (!parsed.success) return invalid(parsed.error);
+    const r = await save(parsed.data, "Mensagens de cobrança salvas");
+    revalidatePath("/admin/financeiro/cobranca");
+    return r;
+  });
+}
+
+/* ------------------------------------------------------------ Resumo mensal */
+
+const reportSchema = z.object({ monthlyReportDay: int(1, 28, "o dia") });
+
+export async function saveMonthlyReport(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    await assertRole([...EDITORS]);
+    const parsed = reportSchema.safeParse({ monthlyReportDay: formValues(fd).num("monthlyReportDay") ?? undefined });
+    if (!parsed.success) return invalid(parsed.error);
+    const r = await save(parsed.data, "Dia do resumo mensal salvo");
+    revalidatePath("/admin/financeiro/resumos");
+    return r;
+  });
+}
+
 /* ------------------------------------------------------- Geração automática */
 
 const automationSchema = z.object({
@@ -292,7 +345,9 @@ export async function runDailyFromSettings(): Promise<ActionState & { summary?: 
     return {
       ok: true,
       summary,
-      message: `Rotina executada: ${summary.oms} OM(s), ${summary.mensalidades} mensalidade(s) e ${summary.solicitacoesCompra} solicitação(ões) de compra.`,
+      message:
+        `Rotina executada: ${summary.oms} OM(s), ${summary.mensalidades} mensalidade(s) e ${summary.solicitacoesCompra} solicitação(ões) de compra.` +
+        (summary.resumoMensal ? ` Resumo de ${formatCompetence(summary.resumoMensal)} fechado.` : ""),
     };
   } catch (e) {
     revalidatePath("/admin/configuracoes");

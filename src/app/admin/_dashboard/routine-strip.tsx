@@ -1,6 +1,6 @@
 import { Bot } from "lucide-react";
 import { addDays, todayISO, type ISODate } from "@/lib/dates";
-import { formatDayMonth, formatTime } from "@/lib/format";
+import { formatCompetence, formatDayMonth, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { RoutineStatus } from "./queries";
 import { RunRoutineButton } from "./run-routine-button";
@@ -34,11 +34,21 @@ export function RoutineStrip({ data, today, className }: { data: RoutineStatus; 
     ? [
         { label: "Equipamentos verificados", value: summary.equipamentosVerificados ?? 0, show: true },
         { label: "Solicitações de compra", value: summary.solicitacoesCompra ?? 0, show: true },
+        {
+          label: "Contas que venceram sem pagamento",
+          value: summary.contasVencidas ?? 0,
+          show: (summary.contasVencidas ?? 0) > 0,
+        },
         { label: "OMs sem técnico", value: summary.omsSemTecnico ?? 0, show: (summary.omsSemTecnico ?? 0) > 0 },
         {
           label: "Bloqueados por inadimplência",
           value: summary.bloqueadosPorInadimplencia ?? 0,
           show: (summary.bloqueadosPorInadimplencia ?? 0) > 0,
+        },
+        {
+          label: "Resumo mensal fechado",
+          value: summary.resumoMensal ? formatCompetence(summary.resumoMensal) : "",
+          show: Boolean(summary.resumoMensal),
         },
         { label: "Com erro na geração", value: errors, show: errors > 0, red: true },
       ].filter((f) => f.show)
@@ -62,7 +72,8 @@ export function RoutineStrip({ data, today, className }: { data: RoutineStatus; 
             <>
               <p className="text-sm text-silver">A rotina diária ainda não rodou</p>
               <p className="mt-0.5 text-xs text-steel">
-                Ela gera as mensalidades, as OMs preventivas e as solicitações de reposição de estoque.
+                Ela gera as mensalidades, as OMs preventivas e as solicitações de reposição, avisa as contas vencidas e fecha o resumo
+                mensal.
               </p>
             </>
           ) : running ? (

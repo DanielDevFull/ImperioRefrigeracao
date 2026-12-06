@@ -40,6 +40,19 @@ export const settings = pgTable("settings", {
   /** Orçamentos: validade sugerida (dias) e condições impressas no documento */
   quoteValidityDays: integer("quote_validity_days").default(15).notNull(),
   quoteTerms: text("quote_terms"),
+  /**
+   * Modelos das mensagens de cobrança pelo WhatsApp, por estágio da régua
+   * (null = modelo padrão de src/server/core/collections.ts).
+   */
+  collectionTemplateReminder: text("collection_template_reminder"),
+  collectionTemplateNotice: text("collection_template_notice"),
+  collectionTemplateFinal: text("collection_template_final"),
+  /** Dias de espera depois de uma cobrança antes de o cliente voltar para "Cobrar agora" */
+  collectionCooldownDays: integer("collection_cooldown_days").default(3).notNull(),
+  /** Dia do mês (1–28) em que a rotina fecha o resumo financeiro do mês anterior */
+  monthlyReportDay: integer("monthly_report_day").default(5).notNull(),
+  /** Último dia em que a rotina avisou sobre contas que venceram na véspera (evita aviso repetido) */
+  lastOverdueAlertOn: date("last_overdue_alert_on"),
   lastDailyRunAt: timestamp("last_daily_run_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()

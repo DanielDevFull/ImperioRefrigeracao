@@ -117,6 +117,9 @@ export const paymentMethodEnum = pgEnum("payment_method", [
   "outro",
 ]);
 
+/** Registro da régua de cobrança: mensagem enviada, promessa de pagamento ou anotação. */
+export const collectionContactKindEnum = pgEnum("collection_contact_kind", ["whatsapp", "promessa", "anotacao"]);
+
 export const financeCategoryTypeEnum = pgEnum("finance_category_type", ["receita", "despesa"]);
 
 export const commissionBasisEnum = pgEnum("commission_basis", [

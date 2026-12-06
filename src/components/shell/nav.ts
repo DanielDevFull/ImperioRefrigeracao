@@ -4,7 +4,9 @@ import {
   ArrowUpFromLine,
   BadgePercent,
   CalendarRange,
+  ChartNoAxesCombined,
   ClipboardList,
+  CircleAlert,
   FileSignature,
   FileText,
   HardHat,
@@ -53,6 +55,8 @@ export const adminNav: NavGroup[] = [
       { href: "/admin/financeiro", label: "Visão geral", icon: Wallet, exact: true },
       { href: "/admin/financeiro/receber", label: "Contas a receber", icon: ArrowDownToLine },
       { href: "/admin/financeiro/pagar", label: "Contas a pagar", icon: ArrowUpFromLine },
+      { href: "/admin/financeiro/cobranca", label: "Inadimplência", icon: CircleAlert },
+      { href: "/admin/financeiro/resumos", label: "Resumos mensais", icon: ChartNoAxesCombined },
     ],
   },
   {

@@ -6,7 +6,7 @@ import { config } from "dotenv";
 config({ path: ".env.local" });
 config();
 
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 
 async function main() {
@@ -16,6 +16,7 @@ async function main() {
   const { addDays, addMonths, todayISO, competenceOf, dueDateFor, addCompetence } = await import("@/lib/dates");
   const { txidFor } = await import("@/lib/pix");
   const { runDaily } = await import("@/server/daily");
+  const { generateMonthlyReport } = await import("@/server/finance-report");
   const { moveStock } = await import("@/server/stock");
   const { pickRule, computeCommission } = await import("@/server/core/commission");
 
@@ -40,6 +41,7 @@ async function main() {
       maintenance_plan_materials, contract_equipment, contracts, maintenance_plan_tasks, maintenance_plans,
       equipment, equipment_types, customer_sites, customers,
       technician_absences, technicians, suppliers, products, settings,
+      collection_contacts, finance_reports,
       session, account, verification, "user"
     RESTART IDENTITY CASCADE
   `);
@@ -622,6 +624,59 @@ async function main() {
       .update(s.receivables)
       .set({ status: "pago", paidAmount: r.amount, paidAt: new Date(`${addDays(r.dueDate, -int(0, 3))}T11:00:00-03:00`), paymentMethod: pick(["pix", "pix", "boleto", "transferencia"] as const), bankAccountId: bank.id })
       .where(sql`${s.receivables.id} = ${r.id}`);
+  }
+
+  console.log("→ inadimplência e régua de cobrança…");
+  {
+    const admin = await db.query.user.findFirst({ where: sql`${s.user.role} = 'admin'` });
+    const paidMonthly = await db.query.receivables.findMany({
+      where: sql`${s.receivables.kind} = 'mensalidade' and ${s.receivables.status} = 'pago' and ${s.receivables.dueDate} < ${today} and ${s.receivables.customerId} is not null`,
+      orderBy: (r, { desc }) => [desc(r.dueDate)],
+    });
+    const byCustomer = new Map<string, typeof paidMonthly>();
+    for (const r of paidMonthly) {
+      if (!byCustomer.has(r.customerId!)) byCustomer.set(r.customerId!, []);
+      byCustomer.get(r.customerId!)!.push(r);
+    }
+    const order = [...byCustomer.keys()].sort((a, b) => (a === portalCustomer?.id ? -1 : b === portalCustomer?.id ? 1 : 0));
+    const reopen = (ids: string[]) =>
+      db
+        .update(s.receivables)
+        .set({ status: "aberto", paidAmount: null, paidAt: null, paymentMethod: null, bankAccountId: null })
+        .where(inArray(s.receivables.id, ids));
+    const contact = (customerId: string, v: Partial<typeof s.collectionContacts.$inferInsert> & { kind: "whatsapp" | "promessa" | "anotacao"; on: string }) =>
+      db.insert(s.collectionContacts).values({ customerId, createdById: admin?.id ?? null, createdAt: new Date(`${v.on}T15:20:00-03:00`), ...v });
+
+    // 1) cliente do portal: a última mensalidade vencida em aberto (para a demonstração do Pix)
+    // 2) duas mensalidades em aberto e promessa de pagamento que não foi cumprida
+    // 3) uma em aberto, cobrado ontem pelo WhatsApp (aguardando retorno)
+    // 4) uma em aberto, com promessa para daqui a 3 dias
+    // 5) duas em aberto, nunca cobrado
+    const plan = [1, 2, 1, 1, 2];
+    for (const [i, customerId] of order.slice(0, plan.length).entries()) {
+      const recs = byCustomer.get(customerId)!.slice(0, plan[i]);
+      await reopen(recs.map((r) => r.id));
+      const oldest = recs[recs.length - 1].dueDate;
+      const ids = recs.map((r) => r.id);
+      if (i === 1) {
+        const talk = addDays(oldest, 6) < today ? addDays(oldest, 6) : addDays(today, -1);
+        await contact(customerId, { kind: "whatsapp", on: talk, stage: "cobranca", receivableIds: ids, amount: recs.reduce((t, r) => t + r.amount, 0) });
+        await contact(customerId, { kind: "promessa", on: talk, promisedDate: addDays(today, -4) < talk ? talk : addDays(today, -4), note: "Disse que pagaria depois de receber de um cliente." });
+      }
+      if (i === 2) {
+        await contact(customerId, { kind: "whatsapp", on: addDays(today, -1) < oldest ? oldest : addDays(today, -1), stage: "lembrete", receivableIds: ids, amount: recs[0].amount });
+      }
+      if (i === 3) {
+        await contact(customerId, { kind: "whatsapp", on: addDays(today, -2) < oldest ? oldest : addDays(today, -2), stage: "lembrete", receivableIds: ids, amount: recs[0].amount });
+        await contact(customerId, { kind: "promessa", on: addDays(today, -1) < oldest ? oldest : addDays(today, -1), promisedDate: addDays(today, 3), note: "Paga por Pix na sexta." });
+      }
+    }
+  }
+
+  console.log("→ resumos financeiros dos últimos meses…");
+  for (let m = 5; m >= 1; m--) {
+    const period = addCompetence(competenceOf(today), -m);
+    await generateMonthlyReport({ period, triggeredBy: "seed", today });
   }
 
   // Algumas OMs de hoje já em andamento para o app do técnico ficar vivo

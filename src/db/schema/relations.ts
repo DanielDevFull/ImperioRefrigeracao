@@ -1,7 +1,7 @@
 import { relations } from "drizzle-orm";
 import { user } from "./auth";
 import { customerSites, customers, equipment, equipmentTypes } from "./customers";
-import { bankAccounts, financeCategories, payables, receivables } from "./finance";
+import { bankAccounts, collectionContacts, financeCategories, payables, receivables } from "./finance";
 import {
   products,
   purchaseOrderItems,
@@ -53,6 +53,7 @@ export const customersRelations = relations(customers, ({ one, many }) => ({
   contracts: many(contracts),
   workOrders: many(workOrders),
   receivables: many(receivables),
+  collectionContacts: many(collectionContacts),
   pmocDocuments: many(pmocDocuments),
   quotes: many(quotes),
 }));
@@ -352,4 +353,9 @@ export const quotesRelations = relations(quotes, ({ one, many }) => ({
 export const quoteItemsRelations = relations(quoteItems, ({ one }) => ({
   quote: one(quotes, { fields: [quoteItems.quoteId], references: [quotes.id] }),
   product: one(products, { fields: [quoteItems.productId], references: [products.id] }),
+}));
+
+export const collectionContactsRelations = relations(collectionContacts, ({ one }) => ({
+  customer: one(customers, { fields: [collectionContacts.customerId], references: [customers.id] }),
+  createdBy: one(user, { fields: [collectionContacts.createdById], references: [user.id] }),
 }));

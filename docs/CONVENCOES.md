@@ -66,6 +66,12 @@ Server Actions de um módulo ficam em `actions.ts` na pasta da rota (com `"use s
 | pagar conta a pagar | `payPayable(tx, id, {...})` (fecha comissão se for o caso) |
 | fechar comissão do técnico | `closeCommissionPayout(tx, { technicianId, period })` |
 | valor atualizado de conta vencida | `amountDueToday(rec)` |
+| fila de inadimplência (quem cobrar hoje) | `overdueCustomers(hoje)`, `collectionMonthStats(hoje)` — `src/server/collections.ts` |
+| registrar cobrança, promessa ou anotação | `logCollectionContact(tx, {...})` (valide as contas com `openOverdueIds`) |
+| avisar contas que venceram | `alertNewlyOverdue(hoje)` (roda na rotina diária; não repete aviso) |
+| mensagem de cobrança | `summarizeDebt`, `collectionStage`, `queueState`, `buildCollectionMessage`, `collectionTxid` — `src/server/core/collections.ts` |
+| resumo financeiro do mês | `generateMonthlyReport({ period, triggeredBy })`, `ensureMonthlyReport(hoje)` — `src/server/finance-report.ts`; regras puras em `src/server/core/finance-report.ts` |
+| link absoluto do sistema | `appUrl(caminho)` — `src/lib/app-url.ts` |
 | Pix copia e cola | `buildPixPayload({...})`, `txidFor(id)` — `src/lib/pix.ts` |
 | previsão das próximas visitas | `upcomingVisits(anchor, intervalo, hoje, n)` e `visitIntervalMonths(tasks)` — `src/server/core/schedule.ts` |
 | configurações da empresa | `getSettings()` — `src/server/settings.ts` |

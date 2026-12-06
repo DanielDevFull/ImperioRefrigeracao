@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ChevronRight, CircleCheck } from "lucide-react";
 import { BarChart } from "@/components/charts/bar-chart";
 import { BarList } from "@/components/charts/bar-list";
 import { TrendChart } from "@/components/charts/trend-chart";
@@ -7,22 +8,35 @@ import { EmptyState } from "@/components/system/empty-state";
 import { PageHeader } from "@/components/system/page-header";
 import { Panel } from "@/components/system/panel";
 import { ReadoutBand } from "@/components/system/readout-band";
-import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { todayISO } from "@/lib/dates";
 import { formatBRL, formatCompetence, formatDate, formatPercent } from "@/lib/format";
 import { param } from "@/lib/params";
 import { cn } from "@/lib/utils";
+import { Dre } from "./_components/dre";
 import { SetupSheet } from "./_components/setup-sheet";
 import { MonthFilter } from "./_components/url-filters";
 import { isMonth, kindLabel } from "./_lib/constants";
 import { allCategories, bankBalances, getOverview } from "./_lib/queries";
 import { requireStaff } from "@/lib/auth/session";
+import { overdueCustomers } from "@/server/collections";
+import type { CollectionRow } from "@/server/collections";
+import { listMonthlyReports } from "@/server/finance-report";
+import { StageBadge } from "./cobranca/_components/stage-badge";
+import { toneBg } from "@/components/system/tone-badge";
 
 export const metadata: Metadata = { title: "Financeiro" };
 
 const bandFit = "[&_.readout]:whitespace-nowrap max-md:[&_.readout]:text-xl max-md:[&>*]:px-4";
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+function queueText(r: CollectionRow) {
+  const s = r.state;
+  if (s.status === "promessa") return `prometeu pagar em ${formatDate(s.promisedDate)}`;
+  if (s.status === "aguardando") return "aguardando retorno";
+  if (s.reason === "promessa_quebrada") return "promessa não cumprida";
+  return s.reason === "nunca" ? "ainda não cobrado" : "cobrar de novo";
+}
 
 export default async function FinanceOverviewPage({ searchParams }: PageProps<"/admin/financeiro">) {
   await requireStaff();
@@ -32,7 +46,13 @@ export default async function FinanceOverviewPage({ searchParams }: PageProps<"/
   const rawMonth = param(sp, "mes");
   const month = isMonth(rawMonth) ? rawMonth : currentMonth;
 
-  const [o, balances, categories] = await Promise.all([getOverview(month, today), bankBalances(), allCategories()]);
+  const [o, balances, categories, od, [report]] = await Promise.all([
+    getOverview(month, today),
+    bankBalances(),
+    allCategories(),
+    overdueCustomers(today),
+    listMonthlyReports(1),
+  ]);
   const monthName = capitalize(formatCompetence(month));
   const activeAccounts = balances.accounts.filter((a) => a.active).length;
   const p = o.position;
@@ -89,10 +109,128 @@ export default async function FinanceOverviewPage({ searchParams }: PageProps<"/
             format: "brl",
             tone: p.overdue > 0 ? "red" : "mint",
             hint: p.overdueCount ? plural(p.overdueCount, "conta vencida", "contas vencidas") : "Todos em dia",
-            href: "/admin/financeiro/receber?status=vencido",
+            href: "/admin/financeiro/cobranca",
           },
         ]}
       />
+
+      {/* Cobrança e último fechamento */}
+      <section className="mt-6 grid gap-6 lg:grid-cols-12" aria-label="Cobrança e resumo mensal">
+        <Panel
+          title="Cobrança"
+          description={
+            od.totals.customers
+              ? `${plural(od.totals.customers, "cliente", "clientes")} com conta vencida, ${formatBRL(od.totals.today)} com multa e juros`
+              : "Clientes com mensalidade ou serviço vencido"
+          }
+          className="lg:col-span-7"
+          actions={
+            <Link href="/admin/financeiro/cobranca" className="inline-flex items-center gap-0.5 text-xs text-ice hover:text-frost">
+              Abrir inadimplência
+              <ChevronRight className="size-3.5" />
+            </Link>
+          }
+        >
+          {od.totals.customers === 0 ? (
+            <p className="flex items-start gap-2 text-sm text-steel">
+              <CircleCheck className="mt-0.5 size-4 shrink-0 text-mint" />
+              Nenhum cliente em atraso. Quando uma conta vencer sem pagamento, o cliente entra na fila de cobrança no dia seguinte.
+            </p>
+          ) : (
+            <div className="grid gap-5 sm:grid-cols-[1fr_11rem]">
+              <ul className="-my-2.5 divide-y divide-rime">
+                {od.rows.slice(0, 4).map((r) => (
+                  <li key={r.customer.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <span className="min-w-0">
+                      <Link
+                        href={`/admin/clientes/${r.customer.id}?tab=financeiro`}
+                        className="block truncate text-sm text-silver hover:text-frost"
+                      >
+                        {r.customer.tradeName || r.customer.name}
+                      </Link>
+                      <span className="text-xs text-steel">
+                        {plural(r.debt.maxDaysOverdue, "dia", "dias")} de atraso, {queueText(r)}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-3">
+                      <StageBadge stage={r.debt.stage} className="max-sm:hidden" />
+                      <span className="readout text-sm text-silver">{formatBRL(r.debt.total)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <dl className="grid content-start gap-3 border-rime max-sm:grid-cols-3 sm:border-l sm:pl-5">
+                <div>
+                  <dt className="text-xs text-steel">Para cobrar agora</dt>
+                  <dd className={cn("readout text-xl font-semibold", od.totals.toCharge ? "text-brass" : "text-silver")}>{od.totals.toCharge}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-steel">Aguardando retorno</dt>
+                  <dd className="readout text-xl font-semibold text-silver">{od.totals.waiting}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-steel">Com promessa</dt>
+                  <dd className="readout text-xl font-semibold text-silver">{od.totals.promised}</dd>
+                </div>
+              </dl>
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="Resumo mensal"
+          description={report ? `Fechamento de ${formatCompetence(report.period)}` : "Fechamento do mês anterior"}
+          className="lg:col-span-5"
+          actions={
+            <Link href="/admin/financeiro/resumos" className="inline-flex items-center gap-0.5 text-xs text-ice hover:text-frost">
+              Ver resumos
+              <ChevronRight className="size-3.5" />
+            </Link>
+          }
+        >
+          {report ? (
+            <Link href={`/admin/financeiro/resumos/${report.period}`} className="group block">
+              <dl className="grid grid-cols-3 gap-3">
+                <div>
+                  <dt className="text-xs text-steel">Recebido</dt>
+                  <dd className="readout whitespace-nowrap text-base font-semibold text-silver">{formatBRL(report.data.cash.received)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-steel">Pago</dt>
+                  <dd className="readout whitespace-nowrap text-base font-semibold text-silver">{formatBRL(report.data.cash.paid)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-steel">Resultado</dt>
+                  <dd
+                    className={cn(
+                      "readout whitespace-nowrap text-base font-semibold",
+                      report.data.cash.result < 0 ? "text-gauge-red" : "text-mint",
+                    )}
+                  >
+                    {formatBRL(report.data.cash.result)}
+                  </dd>
+                </div>
+              </dl>
+              <ul className="mt-4 space-y-1.5">
+                {report.data.highlights.slice(1, 4).map((h) => (
+                  <li key={h.text} className="flex gap-2.5 text-sm text-silver/90 group-hover:text-silver">
+                    <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", toneBg[h.tone])} aria-hidden />
+                    {h.text}
+                  </li>
+                ))}
+              </ul>
+            </Link>
+          ) : (
+            <p className="text-sm text-steel">
+              O sistema fecha o mês anterior todo dia {od.settings.monthlyReportDay}, com caixa, resultado, inadimplência e receita
+              recorrente.{" "}
+              <Link href="/admin/financeiro/resumos" className="text-ice hover:text-frost">
+                Gerar agora
+              </Link>
+            </p>
+          )}
+        </Panel>
+      </section>
 
       {/* Mês selecionado */}
       <section className="mt-10" aria-labelledby="mes-titulo">
@@ -241,95 +379,5 @@ export default async function FinanceOverviewPage({ searchParams }: PageProps<"/
         </Panel>
       </section>
     </>
-  );
-}
-
-function Dre({
-  revenue,
-  expense,
-  received,
-  paid,
-}: {
-  revenue: { id: string | null; name: string; total: number }[];
-  expense: { id: string | null; name: string; total: number }[];
-  received: number;
-  paid: number;
-}) {
-  const share = (v: number) => (received > 0 ? formatPercent(v / received) : "—");
-  const result = received - paid;
-  return (
-    <Table>
-      <TableBody>
-        <SectionRow label="Receitas" />
-        {revenue.length === 0 && (
-          <TableRow className="border-rime hover:bg-transparent">
-            <TableCell colSpan={3} className="pl-8 pr-5 text-sm text-steel">
-              Nenhum recebimento confirmado no mês.
-            </TableCell>
-          </TableRow>
-        )}
-        {revenue.map((r) => (
-          <LineRow key={r.id ?? "sem"} label={r.name} value={r.total} share={share(r.total)} />
-        ))}
-        <TotalRow label="Total de receitas" value={received} share={received > 0 ? "100%" : "—"} />
-        <SectionRow label="Despesas" />
-        {expense.length === 0 && (
-          <TableRow className="border-rime hover:bg-transparent">
-            <TableCell colSpan={3} className="pl-8 pr-5 text-sm text-steel">
-              Nenhuma despesa paga no mês.
-            </TableCell>
-          </TableRow>
-        )}
-        {expense.map((e) => (
-          <LineRow key={e.id ?? "sem"} label={e.name} value={-e.total} share={share(e.total)} />
-        ))}
-        <TotalRow label="Total de despesas" value={-paid} share={share(paid)} />
-        <TableRow className="border-0 bg-ice/[0.05] hover:bg-ice/[0.05]">
-          <TableCell className="py-3.5 pl-5 text-sm font-semibold text-silver">Resultado do mês</TableCell>
-          <TableCell
-            className={cn(
-              "py-3.5 text-right text-base font-semibold tabular-nums max-sm:pr-5",
-              result < 0 ? "text-gauge-red" : "text-mint",
-            )}
-          >
-            {formatBRL(result)}
-          </TableCell>
-          <TableCell className="hidden w-20 py-3.5 pr-5 text-right text-xs tabular-nums text-steel sm:table-cell">{share(result)}</TableCell>
-        </TableRow>
-      </TableBody>
-    </Table>
-  );
-}
-
-function SectionRow({ label }: { label: string }) {
-  return (
-    <TableRow className="border-rime hover:bg-transparent">
-      <TableCell colSpan={2} className="pl-5 pt-4 text-xs font-medium text-steel max-sm:pr-5">
-        {label}
-      </TableCell>
-      <TableCell className="hidden w-20 pr-5 pt-4 text-right text-xs text-steel/70 light:text-steel sm:table-cell">% receita</TableCell>
-    </TableRow>
-  );
-}
-
-function LineRow({ label, value, share }: { label: string; value: number; share: string }) {
-  return (
-    <TableRow className="border-rime/60">
-      <TableCell className="pl-8 text-sm text-silver/90">{label}</TableCell>
-      <TableCell className={cn("text-right text-sm tabular-nums max-sm:pr-5", value < 0 ? "text-silver/90" : "text-silver")}>
-        {formatBRL(value)}
-      </TableCell>
-      <TableCell className="hidden w-20 pr-5 text-right text-xs tabular-nums text-steel sm:table-cell">{share}</TableCell>
-    </TableRow>
-  );
-}
-
-function TotalRow({ label, value, share }: { label: string; value: number; share: string }) {
-  return (
-    <TableRow className="border-rime hover:bg-transparent">
-      <TableCell className="pl-5 text-sm font-medium text-silver">{label}</TableCell>
-      <TableCell className="text-right text-sm font-medium tabular-nums text-silver max-sm:pr-5">{formatBRL(value)}</TableCell>
-      <TableCell className="hidden w-20 pr-5 text-right text-xs tabular-nums text-steel sm:table-cell">{share}</TableCell>
-    </TableRow>
   );
 }
